@@ -2,6 +2,7 @@
 require_once __DIR__ . '/../config/session.php';
 require_once __DIR__ . '/../config/app.php';
 require_once __DIR__ . '/../classes/TransactionService.php';
+require_once __DIR__ . '/../config/database.php';
 
 $session = new Session();
 $session->requireLogin();
@@ -38,6 +39,25 @@ $processSummary = $txService->getSummary($fromDate, $toDate, 'process', ($operat
 $completedSummary = $txService->getSummary($fromDate, $toDate, 'completed', ($operatorId !== '' ? (int)$operatorId : null));
 $processList = $txService->getList($fromDate, $toDate, 'process', ($operatorId !== '' ? (int)$operatorId : null));
 $completedList = $txService->getList($fromDate, $toDate, 'completed', ($operatorId !== '' ? (int)$operatorId : null));
+
+// Rincian pembayaran per transaksi (semua metode dalam satu nota)
+$db = (new Database())->connect();
+function getPaymentsByTransactions($db, $rows) {
+    $ids = array_map(function($r){ return (int)$r['id']; }, $rows);
+    if (count($ids) === 0) return [];
+    $ph = implode(',', array_fill(0, count($ids), '?'));
+    $stmt = $db->prepare("SELECT transaction_id, method, amount FROM payments WHERE transaction_id IN ($ph) ORDER BY paid_at ASC");
+    $stmt->execute($ids);
+    $map = [];
+    foreach ($stmt->fetchAll() as $p) {
+        $tid = (int)$p['transaction_id'];
+        if (!isset($map[$tid])) $map[$tid] = [];
+        $map[$tid][] = $p;
+    }
+    return $map;
+}
+$processPayments = getPaymentsByTransactions($db, $processList);
+$completedPayments = getPaymentsByTransactions($db, $completedList);
 ?>
 <!DOCTYPE html>
 <html lang="id">
@@ -183,7 +203,7 @@ $completedList = $txService->getList($fromDate, $toDate, 'completed', ($operator
                                         <th>No Nota</th>
                                         <th>No Polisi</th>
                                         <th>Pemilik</th>
-                                        <th>Metode</th>
+                                        <th>Rincian Pembayaran</th>
                                         <th>Biaya SAMSAT</th>
                                         <th>Biaya Jasa</th>
                                         <th>DP</th>
@@ -197,7 +217,18 @@ $completedList = $txService->getList($fromDate, $toDate, 'completed', ($operator
                                             <td><?= htmlspecialchars($row['note_number'] ?? '-') ?></td>
                                             <td><?= htmlspecialchars($row['license_plate'] ?? '') ?></td>
                                             <td><?= htmlspecialchars($row['owner_name'] ?? '') ?></td>
-                                            <td><?= htmlspecialchars($row['payment_method'] ?? '-') ?></td>
+                                            <td>
+                                                <?php 
+                                                    $details = [];
+                                                    $payRows = $processPayments[(int)$row['id']] ?? [];
+                                                    foreach ($payRows as $p) {
+                                                        $label = strtoupper($p['method']);
+                                                        $amt = number_format((float)$p['amount'], 0, '.', ',');
+                                                        $details[] = "$label: Rp $amt";
+                                                    }
+                                                    echo count($details) ? implode('; ', $details) : '-';
+                                                ?>
+                                            </td>
                                             <td><?= number_format((float)($row['samsat_cost'] ?? 0), 0, '.', ',') ?></td>
                                             <td><?= number_format((float)($row['service_fee'] ?? 0), 0, '.', ',') ?></td>
                                             <td><?= number_format((float)($row['down_payment'] ?? 0), 0, '.', ',') ?></td>
@@ -249,7 +280,7 @@ $completedList = $txService->getList($fromDate, $toDate, 'completed', ($operator
                                         <th>No Nota</th>
                                         <th>No Polisi</th>
                                         <th>Pemilik</th>
-                                        <th>Metode</th>
+                                        <th>Rincian Pembayaran</th>
                                         <th>Biaya SAMSAT</th>
                                         <th>Biaya Jasa</th>
                                         <th>DP</th>
@@ -263,7 +294,18 @@ $completedList = $txService->getList($fromDate, $toDate, 'completed', ($operator
                                             <td><?= htmlspecialchars($row['note_number'] ?? '-') ?></td>
                                             <td><?= htmlspecialchars($row['license_plate'] ?? '') ?></td>
                                             <td><?= htmlspecialchars($row['owner_name'] ?? '') ?></td>
-                                            <td><?= htmlspecialchars($row['payment_method'] ?? '-') ?></td>
+                                            <td>
+                                                <?php 
+                                                    $details = [];
+                                                    $payRows = $completedPayments[(int)$row['id']] ?? [];
+                                                    foreach ($payRows as $p) {
+                                                        $label = strtoupper($p['method']);
+                                                        $amt = number_format((float)$p['amount'], 0, '.', ',');
+                                                        $details[] = "$label: Rp $amt";
+                                                    }
+                                                    echo count($details) ? implode('; ', $details) : '-';
+                                                ?>
+                                            </td>
                                             <td><?= number_format((float)($row['samsat_cost'] ?? 0), 0, '.', ',') ?></td>
                                             <td><?= number_format((float)($row['service_fee'] ?? 0), 0, '.', ',') ?></td>
                                             <td><?= number_format((float)($row['down_payment'] ?? 0), 0, '.', ',') ?></td>

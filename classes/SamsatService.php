@@ -116,6 +116,7 @@ class SamsatService {
 
     public function createSamsatRecord($data) {
         try {
+            $this->ensureSamsatTypeVariants();
             $status = $this->calculateStatus($data['due_date']);
             $query = "INSERT INTO samsat_records (vehicle_id, samsat_type, due_date, status, samsat_cost, service_fee, down_payment) 
                      VALUES (?, ?, ?, ?, ?, ?, ?)";
@@ -132,6 +133,7 @@ class SamsatService {
             return $this->conn->lastInsertId();
         } catch (PDOException $e) {
             try {
+                $this->ensureSamsatTypeVariants();
                 $status = $this->calculateStatus($data['due_date']);
                 $query = "INSERT INTO samsat_records (vehicle_id, samsat_type, due_date, status) 
                          VALUES (?, ?, ?, ?)";
@@ -307,6 +309,13 @@ class SamsatService {
             return 'upcoming';
         } else {
             return 'active';
+        }
+    }
+
+    private function ensureSamsatTypeVariants() {
+        try {
+            $this->conn->exec("ALTER TABLE samsat_records MODIFY COLUMN samsat_type ENUM('annual','five_year','name_transfer','mutation','etle_block','color_change','duplicate_stnk','other') NOT NULL");
+        } catch (PDOException $e) {
         }
     }
 }

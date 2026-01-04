@@ -37,15 +37,22 @@ class TransactionService {
         try {
             $this->ensureTable();
             $this->ensureColumns();
+            $this->ensurePaymentsTable();
             // Set transaction completed
             $stmt = $this->conn->prepare("SELECT id FROM transactions WHERE samsat_record_id = ?");
             $stmt->execute([$samsatRecordId]);
             $existing = $stmt->fetch();
             if ($existing) {
+                if (!$noteNumber || trim($noteNumber) === '') {
+                    $noteNumber = $this->generateInvoiceNumber();
+                }
                 $q = "UPDATE transactions SET status='completed', samsat_cost=?, service_fee=?, down_payment=?, operator_id=?, payment_method=?, note_number=? WHERE id=?";
                 $stmt2 = $this->conn->prepare($q);
                 $stmt2->execute([$samsatCost, $serviceFee, $downPayment, $operatorId, $paymentMethod, $noteNumber, $existing['id']]);
             } else {
+                if (!$noteNumber || trim($noteNumber) === '') {
+                    $noteNumber = $this->generateInvoiceNumber();
+                }
                 $q = "INSERT INTO transactions (samsat_record_id, operator_id, status, samsat_cost, service_fee, down_payment, payment_method, note_number) VALUES (?, ?, 'completed', ?, ?, ?, ?, ?)";
                 $stmt2 = $this->conn->prepare($q);
                 $stmt2->execute([$samsatRecordId, $operatorId, $samsatCost, $serviceFee, $downPayment, $paymentMethod, $noteNumber]);
@@ -113,6 +120,8 @@ class TransactionService {
                     samsat_cost DECIMAL(12,2) DEFAULT 0,
                     service_fee DECIMAL(12,2) DEFAULT 0,
                     down_payment DECIMAL(12,2) DEFAULT 0,
+                    payment_method ENUM('cash','bank_transfer','qris') NULL,
+                    note_number VARCHAR(50) NULL,
                     total DECIMAL(12,2) GENERATED ALWAYS AS (samsat_cost + service_fee - down_payment) STORED,
                     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
                     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
@@ -211,5 +220,58 @@ class TransactionService {
         } catch (PDOException $e) {
             return [];
         }
+    }
+
+    public function getOrCreateTransactionId($samsatRecordId, $operatorId) {
+        $this->ensureTable();
+        $this->ensureColumns();
+        $stmt = $this->conn->prepare("SELECT id FROM transactions WHERE samsat_record_id = ? LIMIT 1");
+        $stmt->execute([$samsatRecordId]);
+        $row = $stmt->fetch();
+        if ($row && isset($row['id'])) return (int)$row['id'];
+        $ins = $this->conn->prepare("INSERT INTO transactions (samsat_record_id, operator_id, status) VALUES (?, ?, 'process')");
+        $ins->execute([$samsatRecordId, $operatorId]);
+        return (int)$this->conn->lastInsertId();
+    }
+
+    private function ensurePaymentsTable() {
+        try {
+            $this->conn->exec(
+                "CREATE TABLE IF NOT EXISTS payments (
+                    id INT PRIMARY KEY AUTO_INCREMENT,
+                    transaction_id INT NOT NULL,
+                    amount DECIMAL(12,2) NOT NULL,
+                    method ENUM('cash','bank_transfer','qris') NOT NULL,
+                    paid_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    FOREIGN KEY (transaction_id) REFERENCES transactions(id) ON DELETE CASCADE
+                );"
+            );
+            try { $this->conn->exec("CREATE INDEX idx_payments_tx ON payments(transaction_id)"); } catch (PDOException $e) {}
+        } catch (PDOException $e) {
+        }
+    }
+
+    public function addPayment($transactionId, $amount, $method) {
+        $this->ensurePaymentsTable();
+        $stmt = $this->conn->prepare("INSERT INTO payments (transaction_id, amount, method) VALUES (?, ?, ?)");
+        return $stmt->execute([$transactionId, $amount, $method]);
+    }
+
+    public function getPaymentSum($transactionId) {
+        $this->ensurePaymentsTable();
+        $stmt = $this->conn->prepare("SELECT COALESCE(SUM(amount),0) as total_paid FROM payments WHERE transaction_id = ?");
+        $stmt->execute([$transactionId]);
+        $row = $stmt->fetch();
+        return isset($row['total_paid']) ? (float)$row['total_paid'] : 0.0;
+    }
+
+    public function generateInvoiceNumber() {
+        $d = date('dmy');
+        $prefix = 'INV-' . $d . '-';
+        $stmt = $this->conn->prepare("SELECT COUNT(*) as c FROM transactions WHERE note_number LIKE ?");
+        $stmt->execute([$prefix . '%']);
+        $row = $stmt->fetch();
+        $seq = isset($row['c']) ? ((int)$row['c'] + 1) : 1;
+        return $prefix . str_pad((string)$seq, 4, '0', STR_PAD_LEFT);
     }
 }

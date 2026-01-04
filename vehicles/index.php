@@ -373,6 +373,7 @@ unset($_SESSION['success'], $_SESSION['error']);
                                 <th>No. WhatsApp</th>
                                 <th>Merk Motor</th>
                                 <th>Tipe Motor</th>
+                                <th>Warna</th>
                                 <th>Tahun</th>
                                 <?php if ($session->isAdmin()): ?>
                                 <th>Aksi</th>
@@ -397,6 +398,7 @@ unset($_SESSION['success'], $_SESSION['error']);
                                         </td>
                                         <td><?= htmlspecialchars($vehicle['motorcycle_brand']) ?></td>
                                         <td><?= htmlspecialchars($vehicle['motorcycle_type']) ?></td>
+                                        <td><?= htmlspecialchars($vehicle['motorcycle_color'] ?? '-') ?></td>
                                         <td><?= htmlspecialchars($vehicle['motorcycle_year']) ?></td>
                                         <?php if ($session->isAdmin()): ?>
                                         <td>

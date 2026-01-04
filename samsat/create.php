@@ -289,6 +289,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                             <i class="bi bi-file-earmark-text"></i> Laporan
                         </a>
                     </li>
+                    <li class="nav-item">
+                        <a class="nav-link" href="/transactions/index.php">
+                            <i class="bi bi-receipt"></i> Transaksi
+                        </a>
+                    </li>
                 </ul>
                 
                 <ul class="navbar-nav">

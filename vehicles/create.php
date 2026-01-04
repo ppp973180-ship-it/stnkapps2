@@ -16,9 +16,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         'license_plate' => $_POST['license_plate'] ?? '',
         'owner_name' => $_POST['owner_name'] ?? '',
         'whatsapp_number' => $_POST['whatsapp_number'] ?? '',
+        'address' => $_POST['address'] ?? '',
         'motorcycle_brand' => $_POST['motorcycle_brand'] ?? '',
         'motorcycle_type' => $_POST['motorcycle_type'] ?? '',
-        'motorcycle_year' => $_POST['motorcycle_year'] ?? ''
+        'motorcycle_year' => $_POST['motorcycle_year'] ?? '',
+        'motorcycle_color' => $_POST['motorcycle_color'] ?? ''
     ];
 
     // Validation
@@ -263,6 +265,11 @@ $brands = ['Honda', 'Yamaha', 'Suzuki', 'Kawasaki', 'TVS', 'Bajaj', 'Viar', 'Toy
                             <i class="bi bi-file-earmark-text"></i> Laporan
                         </a>
                     </li>
+                    <li class="nav-item">
+                        <a class="nav-link" href="<?= $BASE ?>/transactions/index.php">
+                            <i class="bi bi-receipt"></i> Transaksi
+                        </a>
+                    </li>
                 </ul>
                 
                 <ul class="navbar-nav">
@@ -375,6 +382,19 @@ $brands = ['Honda', 'Yamaha', 'Suzuki', 'Kawasaki', 'TVS', 'Bajaj', 'Viar', 'Toy
                                 </div>
                             </div>
                         </div>
+
+                        <div class="row">
+                            <div class="col-md-6">
+                                <div class="mb-3">
+                                    <label for="motorcycle_color" class="form-label">
+                                        <i class="bi bi-palette"></i> Warna Motor
+                                    </label>
+                                    <input type="text" class="form-control" id="motorcycle_color" name="motorcycle_color" 
+                                           value="<?= htmlspecialchars($_POST['motorcycle_color'] ?? '') ?>" 
+                                           placeholder="Contoh: Hitam, Merah, Putih">
+                                </div>
+                            </div>
+                        </div>
                     </div>
 
                     <!-- Owner Information -->
@@ -406,6 +426,17 @@ $brands = ['Honda', 'Yamaha', 'Suzuki', 'Kawasaki', 'TVS', 'Bajaj', 'Viar', 'Toy
                                                placeholder="81234567890" required>
                                     </div>
                                     <small class="text-muted">Masukkan nomor tanpa 0 di depan</small>
+                                </div>
+                            </div>
+                        </div>
+                        <div class="row">
+                            <div class="col-12">
+                                <div class="mb-3">
+                                    <label for="address" class="form-label">
+                                        <i class="bi bi-geo-alt"></i> Alamat
+                                    </label>
+                                    <textarea class="form-control" id="address" name="address" rows="2" 
+                                              placeholder="Masukkan alamat lengkap pemilik"><?= htmlspecialchars($_POST['address'] ?? '') ?></textarea>
                                 </div>
                             </div>
                         </div>

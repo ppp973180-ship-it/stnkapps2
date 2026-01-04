@@ -47,7 +47,7 @@ CREATE TABLE vehicles (
 CREATE TABLE samsat_records (
     id INT PRIMARY KEY AUTO_INCREMENT,
     vehicle_id INT NOT NULL,
-    samsat_type ENUM('annual', 'five_year') NOT NULL,
+    samsat_type ENUM('annual','five_year','name_transfer','mutation','etle_block','color_change','duplicate_stnk','other') NOT NULL,
     due_date DATE NOT NULL,
     status ENUM('active', 'upcoming', 'overdue', 'completed', 'process') DEFAULT 'active',
     samsat_cost DECIMAL(12,2) DEFAULT 0,
@@ -89,3 +89,14 @@ CREATE TABLE IF NOT EXISTS transactions (
 CREATE INDEX idx_transactions_record ON transactions(samsat_record_id);
 CREATE INDEX idx_transactions_status ON transactions(status);
 CREATE INDEX idx_transactions_created_at ON transactions(created_at);
+ALTER TABLE vehicles ADD COLUMN motorcycle_color VARCHAR(50) NULL AFTER motorcycle_year;
+ALTER TABLE customers MODIFY COLUMN address VARCHAR(255) NOT NULL DEFAULT '-';
+CREATE TABLE IF NOT EXISTS payments (
+    id INT PRIMARY KEY AUTO_INCREMENT,
+    transaction_id INT NOT NULL,
+    amount DECIMAL(12,2) NOT NULL,
+    method ENUM('cash','bank_transfer','qris') NOT NULL,
+    paid_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (transaction_id) REFERENCES transactions(id) ON DELETE CASCADE
+);
+CREATE INDEX idx_payments_tx ON payments(transaction_id);

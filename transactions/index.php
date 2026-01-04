@@ -13,6 +13,126 @@ $txService = new TransactionService();
 $operatorId = $_SESSION['user_id'] ?? null;
 $vehicleService = new VehicleService();
 
+$selectedVehicle = null;
+$selectedRecord = null;
+$success = '';
+$error = '';
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['select_vehicle'])) {
+    $vid = (int)($_POST['vehicle_id'] ?? 0);
+    if ($vid > 0) {
+        $_SESSION['selected_vehicle_id'] = $vid;
+        $success = 'Kendaraan dipilih';
+    } else {
+        $error = 'Pilih kendaraan terlebih dahulu';
+    }
+}
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['create_customer_vehicle'])) {
+    $data = [
+        'owner_name' => trim($_POST['owner_name'] ?? ''),
+        'whatsapp_number' => trim($_POST['whatsapp_number'] ?? ''),
+        'address' => trim($_POST['address'] ?? ''),
+        'license_plate' => trim($_POST['license_plate'] ?? ''),
+        'motorcycle_brand' => trim($_POST['motorcycle_brand'] ?? ''),
+        'motorcycle_type' => trim($_POST['motorcycle_type'] ?? ''),
+        'motorcycle_year' => (int)($_POST['motorcycle_year'] ?? 0),
+        'motorcycle_color' => trim($_POST['motorcycle_color'] ?? '')
+    ];
+    if ($data['owner_name'] && $data['whatsapp_number'] && $data['license_plate'] && $data['motorcycle_brand'] && $data['motorcycle_type'] && $data['motorcycle_year']) {
+        if ($vehicleService->createVehicle($data)) {
+            $pdo = (new Database())->connect();
+            $stmt = $pdo->prepare("SELECT id FROM vehicles WHERE license_plate = ? LIMIT 1");
+            $stmt->execute([$data['license_plate']]);
+            $row = $stmt->fetch();
+            if ($row && isset($row['id'])) {
+                $_SESSION['selected_vehicle_id'] = (int)$row['id'];
+            }
+            $success = 'Customer & Kendaraan baru disimpan';
+        } else {
+            $error = 'Gagal menyimpan data baru';
+        }
+    } else {
+        $error = 'Lengkapi semua data wajib';
+    }
+}
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['create_process'])) {
+    $vehicleId = (int)($_SESSION['selected_vehicle_id'] ?? 0);
+    $samsatType = $_POST['samsat_type'] ?? 'annual';
+    $dueDate = $_POST['due_date'] ?? date('Y-m-d');
+    $samsatCost = (float)str_replace(',', '', $_POST['samsat_cost'] ?? '0');
+    $serviceFee = (float)str_replace(',', '', $_POST['samsat_fee'] ?? '0');
+    $downPayment = (float)str_replace(',', '', $_POST['down_payment'] ?? '0');
+    if ($vehicleId > 0) {
+        $recordId = $samsatService->createSamsatRecord([
+            'vehicle_id' => $vehicleId,
+            'samsat_type' => $samsatType,
+            'due_date' => $dueDate,
+            'samsat_cost' => $samsatCost,
+            'service_fee' => $serviceFee,
+            'down_payment' => $downPayment
+        ]);
+        if ($recordId) {
+            $_SESSION['selected_record_id'] = (int)$recordId;
+            $txService->upsertProcess($recordId, $samsatCost, $serviceFee, $downPayment, $operatorId);
+            $samsatService->updateSamsatStatus($recordId, 'process');
+            $_SESSION['success'] = 'Transaksi diset ke Proses';
+            header('Location: status.php?status=process');
+            exit();
+        } else {
+            $error = 'Gagal membuat transaksi';
+        }
+    } else {
+        $error = 'Pilih atau buat kendaraan terlebih dahulu';
+    }
+}
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['add_payment'])) {
+    $recordId = (int)($_SESSION['selected_record_id'] ?? 0);
+    $amount = (float)str_replace(',', '', $_POST['payment_amount'] ?? '0');
+    $method = $_POST['payment_method'] ?? 'cash';
+    if ($recordId > 0 && $amount > 0) {
+        $txId = $txService->getOrCreateTransactionId($recordId, $operatorId);
+        if ($txService->addPayment($txId, $amount, $method)) {
+            $success = 'Pembayaran ditambahkan';
+        } else {
+            $error = 'Gagal menambahkan pembayaran';
+        }
+    } else {
+        $error = 'Nominal pembayaran tidak valid';
+    }
+}
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['finish_transaction'])) {
+    $recordId = (int)($_SESSION['selected_record_id'] ?? 0);
+    $method = $_POST['final_payment_method'] ?? 'cash';
+    if ($recordId > 0) {
+        $pdo = (new Database())->connect();
+        $stmt = $pdo->prepare("SELECT samsat_cost, service_fee, down_payment FROM samsat_records WHERE id = ?");
+        $stmt->execute([$recordId]);
+        $row = $stmt->fetch();
+        $total = ((float)$row['samsat_cost'] + (float)$row['service_fee'] - (float)$row['down_payment']);
+        $txId = $txService->getOrCreateTransactionId($recordId, $operatorId);
+        $paid = $txService->getPaymentSum($txId);
+        if (round($paid,2) >= round($total,2)) {
+            $note = $txService->generateInvoiceNumber();
+            $ok = $txService->complete($recordId, (float)$row['samsat_cost'], (float)$row['service_fee'], (float)$row['down_payment'], $operatorId, $method, $note);
+            $ok = $samsatService->updateSamsatStatus($recordId, 'completed') && $ok;
+            if ($ok) {
+                $_SESSION['success'] = 'Transaksi selesai';
+                unset($_SESSION['selected_vehicle_id'], $_SESSION['selected_record_id']);
+                header('Location: index.php');
+                exit();
+            } else {
+                $error = 'Gagal menyelesaikan transaksi';
+            }
+        } else {
+            $error = 'Total belum lunas';
+        }
+    }
+}
+
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['update_costs'])) {
     $id = (int)($_POST['record_id'] ?? 0);
     $samsatCost = (float)str_replace(',', '', $_POST['samsat_cost'] ?? '0');
@@ -60,17 +180,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['set_completed'])) {
     }
 }
 
-$records = $samsatService->getAllSamsatRecords([]);
-$txMap = $txService->getBySamsatIds(array_map(function($r){ return $r['id']; }, $records));
-// Hide completed transactions from list
-$records = array_values(array_filter($records, function($r) use ($txMap) {
-    $txStatus = $txMap[$r['id']]['status'] ?? '';
-    return $txStatus !== 'completed' && ($r['status'] ?? '') !== 'completed';
-}));
-
-$success = $_SESSION['success'] ?? '';
-$error = $_SESSION['error'] ?? '';
-unset($_SESSION['success'], $_SESSION['error']);
+if (isset($_SESSION['selected_vehicle_id'])) {
+    $selectedVehicle = $vehicleService->getVehicleById((int)$_SESSION['selected_vehicle_id']);
+}
+if (isset($_SESSION['selected_record_id'])) {
+    $selectedRecord = $samsatService->getSamsatById((int)$_SESSION['selected_record_id']);
+}
 ?>
 <!DOCTYPE html>
 <html lang="id">
@@ -144,7 +259,12 @@ unset($_SESSION['success'], $_SESSION['error']);
             <div class="row align-items-center">
                 <div class="col-md-6">
                     <h1 class="page-title"><i class="bi bi-receipt"></i> Transaksi</h1>
-                    <p class="text-muted mb-0">Kelola biaya transaksi layanan SAMSAT</p>
+                    <p class="text-muted mb-0">Workflow transaksi: pilih/buat customer → pilih layanan → pembayaran</p>
+                </div>
+                <div class="col-md-6 text-md-end mt-3 mt-md-0">
+                    <a href="<?= $BASE ?>/transactions/status.php" class="btn btn-outline-primary">
+                        <i class="bi bi-activity"></i> Status Transaksi
+                    </a>
                 </div>
             </div>
         </div>
@@ -163,103 +283,139 @@ unset($_SESSION['success'], $_SESSION['error']);
         <?php endif; ?>
 
         <div class="card">
-            <div class="card-body p-0">
-                <div class="table-responsive">
-                    <table class="table table-hover">
-                        <thead>
-                            <tr>
-                                <th>No</th>
-                                <th>Nomor Polisi</th>
-                                <th>Nama Pemilik</th>
-                                <th>WhatsApp</th>
-                                <th>Merk</th>
-                                <th>Tipe</th>
-                                <th>Tahun</th>
-                                <th>Jenis</th>
-                                <th>Biaya SAMSAT</th>
-                                <th>Biaya Jasa</th>
-                                <th>DP</th>
-                                <th>Total</th>
-                                <th>Aksi</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            <?php if (count($records) > 0): ?>
-                                <?php foreach ($records as $index => $r): ?>
-                                    <tr>
-                                        <td><?= $index + 1 ?></td>
-                                        <td><strong><?= htmlspecialchars($r['license_plate']) ?></strong></td>
-                                        <td><?= htmlspecialchars($r['owner_name']) ?></td>
-                                        <td>
-                                            <a href="https://wa.me/<?= htmlspecialchars(preg_replace('/\D+/', '', $r['whatsapp_number'])) ?>" target="_blank" class="text-decoration-none">
-                                                <i class="bi bi-whatsapp text-success"></i> <?= htmlspecialchars($r['whatsapp_number']) ?>
-                                            </a>
-                                        </td>
-                                        <td><?= htmlspecialchars($r['motorcycle_brand'] ?? '-') ?></td>
-                                        <td><?= htmlspecialchars($r['motorcycle_type'] ?? '-') ?></td>
-                                        <td><?= htmlspecialchars($r['motorcycle_year'] ?? '-') ?></td>
-                                        <td class="<?= isset($txMap[$r['id']]) ? ('row-status-' . ($txMap[$r['id']]['status'])) : '' ?>">
-                                            <?php if ($r['samsat_type'] === 'annual'): ?>
-                                                <span class="badge bg-primary">Tahunan</span>
-                                            <?php else: ?>
-                                                <span class="badge bg-purple">5 Tahunan</span>
-                                            <?php endif; ?>
-                                        </td>
-                                        <td>
-                                            <input type="text" class="form-control form-control-sm money-input" value="<?= number_format((float)($r['samsat_cost'] ?? 0), 0, '.', ',') ?>" data-name="samsat_cost">
-                                        </td>
-                                        <td>
-                                            <input type="text" class="form-control form-control-sm money-input" value="<?= number_format((float)($r['service_fee'] ?? 0), 0, '.', ',') ?>" data-name="service_fee">
-                                        </td>
-                                        <td>
-                                            <input type="text" class="form-control form-control-sm money-input" value="<?= number_format((float)($r['down_payment'] ?? 0), 0, '.', ',') ?>" data-name="down_payment">
-                                        </td>
-                                        <td>
-                                            <input type="text" class="form-control form-control-sm" value="<?= number_format((float)(($r['samsat_cost'] ?? 0)+($r['service_fee'] ?? 0)-($r['down_payment'] ?? 0)), 0, '.', ',') ?>" readonly>
-                                        </td>
-                                        <td>
-                                            <?php $txStatus = $txMap[$r['id']]['status'] ?? 'process'; $isCompleted = ($txStatus === 'completed'); $isAdmin = ($_SESSION['role'] ?? '') === 'admin'; ?>
-                                            <form method="POST" class="d-flex gap-2 align-items-center">
-                                                <input type="hidden" name="record_id" value="<?= $r['id'] ?>">
-                                                <input type="hidden" name="samsat_cost">
-                                                <input type="hidden" name="service_fee">
-                                                <input type="hidden" name="down_payment">
-                                                <button type="submit" name="update_costs" class="btn btn-primary btn-sm" <?= ($isCompleted && !$isAdmin) ? 'disabled' : '' ?> title="Simpan Biaya"><i class="bi bi-check"></i></button>
-                                                <button type="submit" name="set_process" class="btn btn-warning btn-sm" <?= ($isCompleted && !$isAdmin) ? 'disabled' : '' ?> title="Set Proses"><i class="bi bi-arrow-repeat"></i></button>
-                                                <button type="button" class="btn btn-success btn-sm" <?= ($isCompleted && !$isAdmin) ? 'disabled' : '' ?> title="Selesai Transaksi" onclick="openCompleteModal(this)"><i class="bi bi-check2-circle"></i></button>
-                                                <?php 
-                                                    $raw = $r['whatsapp_number'] ?? '';
-                                                    $num = preg_replace('/\D+/', '', $raw);
-                                                    if (strpos($num, '+') === 0) { $num = substr($num, 1); }
-                                                    if (strpos($num, '62') === 0) { $wa = $num; }
-                                                    else if (strpos($num, '0') === 0) { $wa = '62' . substr($num, 1); }
-                                                    else { $wa = '62' . $num; }
-                                                    $serviceLabel = ($r['samsat_type'] === 'annual') ? 'Tahunan' : '5 Tahunan';
-                                                    $s = number_format((float)($r['samsat_cost'] ?? 0), 0, '.', ',');
-                                                    $f = number_format((float)($r['service_fee'] ?? 0), 0, '.', ',');
-                                                    $d = number_format((float)($r['down_payment'] ?? 0), 0, '.', ',');
-                                                    $t = number_format((float)(($r['samsat_cost'] ?? 0)+($r['service_fee'] ?? 0)-($r['down_payment'] ?? 0)), 0, '.', ',');
-                                                    $msg = "Nota Transaksi SAMSAT\nNo Polisi: {$r['license_plate']}\nPemilik: {$r['owner_name']}\nLayanan: {$serviceLabel}\nBiaya SAMSAT: Rp {$s}\nBiaya Jasa: Rp {$f}\nDP: Rp {$d}\nTotal: Rp {$t}\nTerima kasih.";
-                                                    $waLink = "https://wa.me/{$wa}?text=" . urlencode($msg);
-                                                ?>
-                                                <?php if (!empty($num)): ?>
-                                                    <a href="<?= $waLink ?>" target="_blank" class="btn btn-outline-success btn-sm" title="Kirim Nota WhatsApp"><i class="bi bi-whatsapp"></i></a>
-                                                <?php endif; ?>
-                                            </form>
-                                        </td>
-                                    </tr>
+            <div class="card-body">
+                <div class="row g-4">
+                    <div class="col-lg-6">
+                        <h5 class="mb-3">Pilih Customer/Kendaraan</h5>
+                        <form method="POST" class="mb-3 d-flex gap-2">
+                            <input type="text" name="search" class="form-control" placeholder="Cari nama/plat/merk" value="<?= htmlspecialchars($_POST['search'] ?? '') ?>">
+                            <button class="btn btn-outline-primary" name="do_search" value="1">Cari</button>
+                        </form>
+                        <form method="POST">
+                            <div class="list-group" style="max-height: 320px; overflow:auto;">
+                                <?php 
+                                    $search = $_POST['search'] ?? '';
+                                    $limit = ($search && trim($search) !== '') ? 50 : 9;
+                                    $vehicles = $vehicleService->getAllVehicles($search, $limit, 0);
+                                    foreach ($vehicles as $v):
+                                ?>
+                                    <label class="list-group-item d-flex align-items-center justify-content-between">
+                                        <div>
+                                            <input class="form-check-input me-2" type="radio" name="vehicle_id" value="<?= $v['id'] ?>" <?= (isset($selectedVehicle['id']) && $selectedVehicle['id']==$v['id'])?'checked':'' ?>>
+                                            <strong><?= htmlspecialchars($v['owner_name']) ?></strong> · <?= htmlspecialchars($v['license_plate']) ?> · <?= htmlspecialchars($v['motorcycle_brand']) ?> · <?= htmlspecialchars($v['motorcycle_type']) ?>
+                                        </div>
+                                        <span class="badge bg-light text-dark"><?= htmlspecialchars($v['motorcycle_year']) ?></span>
+                                    </label>
                                 <?php endforeach; ?>
-                            <?php else: ?>
-                                <tr>
-                                    <td colspan="13" class="text-center text-muted py-4">
-                                        <i class="bi bi-inbox" style="font-size: 2rem;"></i>
-                                        <p class="mb-0 mt-2">Tidak ada data transaksi</p>
-                                    </td>
-                                </tr>
-                            <?php endif; ?>
-                        </tbody>
-                    </table>
+                            </div>
+                            <div class="mt-3">
+                                <button class="btn btn-primary" name="select_vehicle" value="1"><i class="bi bi-check-circle"></i> Pilih</button>
+                            </div>
+                        </form>
+                    </div>
+                    <div class="col-lg-6">
+                        <h5 class="mb-3">Customer Baru</h5>
+                        <form method="POST" class="row g-3">
+                            <div class="col-md-6">
+                                <label class="form-label">Nama Pemilik</label>
+                                <input type="text" name="owner_name" class="form-control" required>
+                            </div>
+                            <div class="col-md-6">
+                                <label class="form-label">No. WhatsApp</label>
+                                <input type="text" name="whatsapp_number" class="form-control" required>
+                            </div>
+                            <div class="col-12">
+                                <label class="form-label">Alamat</label>
+                                <input type="text" name="address" class="form-control">
+                            </div>
+                            <div class="col-md-4">
+                                <label class="form-label">Nomor Motor</label>
+                                <input type="text" name="license_plate" class="form-control" required>
+                            </div>
+                            <div class="col-md-4">
+                                <label class="form-label">Brand</label>
+                                <input type="text" name="motorcycle_brand" class="form-control" required>
+                            </div>
+                            <div class="col-md-4">
+                                <label class="form-label">Type</label>
+                                <input type="text" name="motorcycle_type" class="form-control" required>
+                            </div>
+                            <div class="col-md-4">
+                                <label class="form-label">Tahun</label>
+                                <input type="number" name="motorcycle_year" class="form-control" required>
+                            </div>
+                            <div class="col-md-4">
+                                <label class="form-label">Warna</label>
+                                <input type="text" name="motorcycle_color" class="form-control">
+                            </div>
+                            <div class="col-12">
+                                <button class="btn btn-success" name="create_customer_vehicle" value="1"><i class="bi bi-plus-circle"></i> Simpan</button>
+                            </div>
+                        </form>
+                    </div>
                 </div>
+                <?php if ($selectedVehicle): ?>
+                <hr class="my-4">
+                <div class="row g-4">
+                    <div class="col-lg-6">
+                        <h5 class="mb-3">Data Customer</h5>
+                        <div class="p-3 border rounded bg-white">
+                            <div><strong><?= htmlspecialchars($selectedVehicle['owner_name']) ?></strong></div>
+                            <div><?= htmlspecialchars($selectedVehicle['whatsapp_number']) ?></div>
+                            <div><?= htmlspecialchars($selectedVehicle['address']) ?></div>
+                            <hr>
+                            <div><strong><?= htmlspecialchars($selectedVehicle['license_plate']) ?></strong></div>
+                            <div><?= htmlspecialchars($selectedVehicle['motorcycle_brand']) ?> · <?= htmlspecialchars($selectedVehicle['motorcycle_type']) ?> · <?= htmlspecialchars($selectedVehicle['motorcycle_year']) ?></div>
+                            <div><?= htmlspecialchars($selectedVehicle['motorcycle_color'] ?? '-') ?></div>
+                        </div>
+                    </div>
+                    <div class="col-lg-6">
+                        <h5 class="mb-3">Detail Layanan & Pembayaran</h5>
+                        <form method="POST" class="row g-3">
+                            <div class="col-md-6">
+                                <label class="form-label">Jenis Layanan</label>
+                                <select name="samsat_type" class="form-select" required>
+                                    <option value="annual">Perpanjang Tahunan</option>
+                                    <option value="five_year">Perpanjang 5 Tahunan</option>
+                                    <option value="name_transfer">Balik Nama</option>
+                                    <option value="mutation">Mutasi</option>
+                                    <option value="etle_block">Blokir ETLE</option>
+                                    <option value="color_change">Ganti Warna</option>
+                                    <option value="duplicate_stnk">Duplikat STNK</option>
+                                    <option value="other">Lainnya</option>
+                                </select>
+                            </div>
+                            <div class="col-md-6">
+                                <label class="form-label">Jatuh Tempo</label>
+                                <input type="date" name="due_date" class="form-control" required>
+                            </div>
+                            <div class="col-md-4">
+                                <label class="form-label">Biaya SAMSAT</label>
+                                <input type="text" name="samsat_cost" class="form-control money-input" value="0">
+                            </div>
+                            <div class="col-md-4">
+                                <label class="form-label">Biaya Jasa</label>
+                                <input type="text" name="samsat_fee" class="form-control money-input" value="0">
+                            </div>
+                            <div class="col-md-4">
+                                <label class="form-label">Down Payment</label>
+                                <input type="text" name="down_payment" class="form-control money-input" value="0">
+                            </div>
+                            <div class="col-md-6">
+                                <label class="form-label">Total</label>
+                                <input type="text" id="calc_total" class="form-control" readonly>
+                            </div>
+                            <div class="col-md-6 d-flex align-items-end">
+                                <div id="remaining_label" class="fw-semibold"></div>
+                            </div>
+                            <div class="col-12 d-flex gap-2">
+                                <button class="btn btn-warning" name="create_process" value="1"><i class="bi bi-play-circle"></i> Proses</button>
+                            </div>
+                        </form>
+                    </div>
+                </div>
+                <?php endif; ?>
+                
             </div>
         </div>
     </div>
@@ -269,14 +425,11 @@ unset($_SESSION['success'], $_SESSION['error']);
         function formatCommas(val) { val = (val || '').replace(/[^0-9]/g, ''); if (val === '') return ''; return val.replace(/\B(?=(\d{3})+(?!\d))/g, ','); }
         function parseNumber(val) { val = (val || '').replace(/,/g, ''); var n = parseFloat(val); return isNaN(n) ? 0 : n; }
         document.querySelectorAll('tbody tr').forEach(function(row){
-            const inputs = row.querySelectorAll('.money-input');
             const totalEl = row.querySelector('td:nth-child(12) input');
+            if (!totalEl) return;
+            const inputs = row.querySelectorAll('.money-input');
             const form = row.querySelector('form');
-            const isCompleted = row.querySelector('td:nth-child(13) form button[disabled]') !== null;
-            const isAdmin = <?= (($_SESSION['role'] ?? '') === 'admin') ? 'true' : 'false' ?>;
-            if (isCompleted && !isAdmin) {
-                inputs.forEach(inp => inp.setAttribute('disabled','disabled'));
-            }
+            // Operator dapat mengakses semua fitur transaksi
             function updateTotal() {
                 let s = 0, f = 0, d = 0;
                 inputs.forEach(function(inp){
@@ -402,6 +555,28 @@ unset($_SESSION['success'], $_SESSION['error']);
             if (sField) sField.value = s; if (fField) fField.value = f; if (dField) dField.value = d;
             modalFormRef.submit();
         });
+    </script>
+    <script>
+        (function(){
+            function fmt(v){ v=(v||'').replace(/[^0-9]/g,''); if(!v) return ''; return v.replace(/\B(?=(\d{3})+(?!\d))/g, ','); }
+            function num(v){ v=(v||'').replace(/,/g,''); var n=parseFloat(v); return isNaN(n)?0:n; }
+            function updateCalc(){
+                var s = num(document.querySelector('input[name="samsat_cost"]')?.value||'0');
+                var f = num(document.querySelector('input[name="samsat_fee"]')?.value||'0');
+                var d = num(document.querySelector('input[name="down_payment"]')?.value||'0');
+                var t = Math.max(0, Math.round(s+f-d));
+                var el = document.getElementById('calc_total'); if (el) el.value = fmt(String(t));
+                var rem = document.getElementById('remaining_label'); if (rem) rem.textContent = 'Kekurangan Bayar: Rp ' + fmt(String(t));
+            }
+            document.querySelectorAll('.money-input').forEach(function(inp){
+                inp.addEventListener('input', function(e){
+                    var p=e.target.selectionStart; var b=e.target.value.length; e.target.value=fmt(e.target.value); var a=e.target.value.length; if(typeof p==='number'){ e.target.selectionStart=e.target.selectionEnd=p+(a-b); }
+                    updateCalc();
+                });
+                inp.value = fmt(inp.value);
+            });
+            updateCalc();
+        })();
     </script>
 </body>
 </html>
